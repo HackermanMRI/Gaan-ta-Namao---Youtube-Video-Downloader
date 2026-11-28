@@ -74,30 +74,29 @@ This step takes your .exe file and creates a professional installer that adds St
 Step 1: Download and Install Inno Setup
 If you haven't already, download and install the Inno Setup compiler from its official website: https://jrsoftware.org/isinfo.php
 
-Step 2: Create the Installer Script
-In your main Gaan ta Namao project folder, create a new text file.
+Step 2: The Installer Script
+The installer script lives in its own folder: installer\installer_script.iss.
 
-Name it installer_script.iss.
-
-Copy and paste the entire script below into this file.
+It reads the EXE from ..\dist (the dist folder PyInstaller created in the project root), so build the EXE first. Its contents are shown below for reference.
 
 ; Inno Setup Script for Gaan ta Namao
 
 [Setup]
 AppName=Gaan ta Namao
-AppVersion=1.0
+AppVersion=2.1
 DefaultDirName={autopf}\Gaan ta Namao
 DefaultGroupName=Gaan ta Namao
 OutputBaseFilename=Gaan_ta_Namao_Setup
 Compression=lzma2
 SolidCompression=yes
+OutputDir=Output
 WizardStyle=modern
 UninstallDisplayIcon={app}\Gaan ta Namao.exe
-AppPublisher=NS Limon
+AppPublisher=DS Mrinmoy
 
 [Files]
-; This tells the installer to grab your EXE from the dist folder
-Source: "dist\Gaan ta Namao.exe"; DestDir: "{app}"; Flags: ignoreversion
+; Paths are relative to this script's folder (installer\), so the EXE comes from ..\dist
+Source: "..\dist\Gaan ta Namao.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 ; Start Menu Shortcut
@@ -111,13 +110,13 @@ Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription
 Step 3: Compile the Installer
 Open the Inno Setup Compiler application.
 
-Go to File -> Open... and select your installer_script.iss file.
+Go to File -> Open... and select installer\installer_script.iss.
 
 Click the Build -> Compile menu item.
 
 Inno Setup will run and use your script to create the installer.
 
 Step 4: Find Your Installer
-A new folder named Output will be created inside your project directory. Inside it, you will find your final, shareable installer file: Gaan_ta_Namao_Setup.exe.
+A new folder named Output will be created inside the installer folder (installer\Output). Inside it, you will find your final, shareable installer file: Gaan_ta_Namao_Setup.exe.
 
 You are now ready to distribute your application! Congratulations!

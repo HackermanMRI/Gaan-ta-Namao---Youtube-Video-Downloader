@@ -8,13 +8,14 @@ DefaultGroupName=Gaan ta Namao
 OutputBaseFilename=Gaan_ta_Namao_Setup
 Compression=lzma2
 SolidCompression=yes
+OutputDir=Output
 WizardStyle=modern
 UninstallDisplayIcon={app}\Gaan ta Namao.exe
 AppPublisher=DS Mrinmoy
 
 [Files]
-; This tells the installer to grab your EXE from the dist folder
-Source: "dist\Gaan ta Namao.exe"; DestDir: "{app}"; Flags: ignoreversion
+; Paths are relative to this script's folder (installer\), so the EXE comes from ..\dist
+Source: "..\dist\Gaan ta Namao.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 ; Start Menu Shortcut
