@@ -33,7 +33,7 @@ from downloader import (
 )
 
 APP_NAME = "Gaan ta Namao"
-APP_VERSION = "3.0"
+APP_VERSION = "3.1"
 
 # Thumbnail download limits: never hang the worker thread or read an unbounded response.
 THUMBNAIL_TIMEOUT_SECONDS = 10
