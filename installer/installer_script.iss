@@ -2,7 +2,7 @@
 
 ; Override from the command line, e.g. ISCC /DAppVersion=2.0 installer_script.iss
 #ifndef AppVersion
-  #define AppVersion "3.1"
+  #define AppVersion "3.2"
 #endif
 
 [Setup]

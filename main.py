@@ -33,7 +33,7 @@ from downloader import (
 )
 
 APP_NAME = "Gaan ta Namao"
-APP_VERSION = "3.1"
+APP_VERSION = "3.2"
 
 # Thumbnail download limits: never hang the worker thread or read an unbounded response.
 THUMBNAIL_TIMEOUT_SECONDS = 10
@@ -86,17 +86,18 @@ class Settings:
             return self._data[key]
 
     def update(self, **values):
+        # The write stays under the lock: pywebview runs each page call on its own thread,
+        # and two overlapping saves would share the .tmp file or let an older snapshot win.
         with self._lock:
             self._data.update(values)
-            data = dict(self._data)
-        try:
-            os.makedirs(os.path.dirname(self._path), exist_ok=True)
-            tmp = self._path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2)
-            os.replace(tmp, self._path)
-        except OSError as e:
-            print(f"Could not save settings: {e}")
+            try:
+                os.makedirs(os.path.dirname(self._path), exist_ok=True)
+                tmp = self._path + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(self._data, f, indent=2)
+                os.replace(tmp, self._path)
+            except OSError as e:
+                print(f"Could not save settings: {e}")
 
 
 def fetch_thumbnail_data_url(url):
@@ -110,8 +111,10 @@ def fetch_thumbnail_data_url(url):
         host = (parsed.hostname or "").lower()
         if parsed.scheme != "https" or not (host == "ytimg.com" or host.endswith(".ytimg.com")):
             return None
-        with requests.get(url, stream=True, timeout=THUMBNAIL_TIMEOUT_SECONDS) as response:
-            response.raise_for_status()
+        # No redirects: the host check above only covers this first URL.
+        with requests.get(url, stream=True, timeout=THUMBNAIL_TIMEOUT_SECONDS, allow_redirects=False) as response:
+            if response.is_redirect or response.status_code != 200:
+                return None
             content_type = response.headers.get("Content-Type", "").split(";")[0].strip().lower()
             if content_type not in THUMBNAIL_TYPES:
                 return None
@@ -138,9 +141,22 @@ class Api:
         self._info = None
         self._last_output = None
         self._last_progress_sent = 0.0
+        self._worker = None
 
     def _attach(self, window):
         self._window = window
+
+    def _shutdown(self, timeout=10):
+        """
+        Called once the window has closed. Stops a running download and waits for its
+        worker, so ffmpeg is terminated and the partial-file folder is deleted before
+        the process exits (daemon threads are killed without running their cleanup).
+        """
+        self._window = None  # the page is gone; drop events instead of calling into it
+        worker = self._worker
+        if worker is not None and worker.is_alive():
+            self._downloader.cancel()
+            worker.join(timeout)
 
     # --- Events to the page ---
 
@@ -194,7 +210,9 @@ class Api:
         return {"ok": True}
 
     def fetch_info(self, url):
-        if not isinstance(url, str) or len(url) > MAX_URL_LENGTH:
+        if not isinstance(url, str):
+            return {"ok": False, "error": "Please enter a YouTube link."}
+        if len(url) > MAX_URL_LENGTH:
             return {"ok": False, "error": "That link is too long to be a YouTube link."}
         try:
             url = validate_youtube_url(url)
@@ -215,7 +233,8 @@ class Api:
                 "bitrates": info.get("audio_bitrates", []),
             }
         except Exception as e:
-            self._info = None
+            # Keep self._info: the page goes on showing the previous video, and the
+            # downloader keeps that video too (get_video_info only replaces it on success).
             return {"ok": False, "error": f"Could not read that video: {e}"}
         finally:
             self._release()
@@ -251,9 +270,13 @@ class Api:
         if not self._claim("download"):
             return {"ok": False, "error": "Please wait for the current task to finish."}
         self._last_output = None
-        threading.Thread(
+        # Reset before the thread starts: from here on the page may send cancel(), and
+        # a reset inside the worker could wipe out a cancel that arrived first.
+        self._downloader.reset_cancel()
+        self._worker = threading.Thread(
             target=self._download_worker, args=(kind, folder, file_format, quality), daemon=True
-        ).start()
+        )
+        self._worker.start()
         return {"ok": True}
 
     def cancel(self):
@@ -351,7 +374,10 @@ def main():
     )
     api._attach(window)
     debug = bool(os.environ.get("GTN_DEBUG"))
-    webview.start(gui="edgechromium" if os.name == "nt" else None, debug=debug)
+    try:
+        webview.start(gui="edgechromium" if os.name == "nt" else None, debug=debug)
+    finally:
+        api._shutdown()
 
 
 if __name__ == "__main__":

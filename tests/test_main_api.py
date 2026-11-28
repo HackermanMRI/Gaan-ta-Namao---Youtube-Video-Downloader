@@ -44,10 +44,20 @@ class FakeDownloader:
         self.release = threading.Event()
         self.result = None
         self.error = None
+        self.info_error = None
         self.calls = []
+        self.resets = 0
+        self.cancels = 0
 
     def get_video_info(self, url):
+        if self.info_error:
+            raise self.info_error
         return dict(INFO)
+
+    def reset_cancel(self):
+        self.resets += 1
+        if isinstance(self.error, DownloadCancelled):
+            self.error = None
 
     def _wait(self):
         self.release.wait(5)
@@ -64,6 +74,7 @@ class FakeDownloader:
         return self._wait()
 
     def cancel(self):
+        self.cancels += 1
         self.error = DownloadCancelled()
         self.release.set()
 
@@ -108,6 +119,18 @@ class FetchInfoTests(ApiTestCase):
             result = self.api.fetch_info(bad)
             self.assertFalse(result["ok"], bad)
 
+    def test_non_string_input_is_not_called_too_long(self):
+        self.assertNotIn("too long", self.api.fetch_info(None)["error"])
+        self.assertIn("too long", self.api.fetch_info("https://youtu.be/" + "a" * 3000)["error"])
+
+    def test_failed_fetch_keeps_previous_video_downloadable(self):
+        self.fetch()
+        self.fake.info_error = RuntimeError("Video unavailable")
+        self.assertFalse(self.api.fetch_info("https://youtu.be/private")["ok"])
+        self.assertTrue(self.api.start_download("audio", "mp3", "Default")["ok"])
+        self.fake.release.set()
+        self.wait_idle()
+
     def test_refuses_while_downloading(self):
         self.fetch()
         self.assertTrue(self.api.start_download("audio", "mp3", "Default")["ok"])
@@ -151,6 +174,30 @@ class StartDownloadTests(ApiTestCase):
         self.assertEqual(self.window.events()[-1], {"type": "cancelled"})
         self.assertFalse(self.api.reveal_output()["ok"])
 
+    def test_cancel_state_is_reset_before_the_worker_starts(self):
+        self.fetch()
+        self.fake.cancel()  # a cancel left over from an earlier download
+        self.fake.release.clear()
+        self.assertTrue(self.api.start_download("audio", "mp3", "Default")["ok"])
+        self.assertEqual(self.fake.resets, 1)
+        self.fake.result = os.path.join(self.tmp.name, "Song.mp3")
+        self.fake.release.set()
+        self.wait_idle()
+        self.assertEqual(self.window.events()[-1]["type"], "done")
+
+    def test_shutdown_cancels_and_waits_for_running_download(self):
+        self.fetch()
+        self.api.start_download("video", "mp4", "Default")
+        worker = self.api._worker
+        self.api._shutdown(timeout=5)
+        self.assertEqual(self.fake.cancels, 1)
+        self.assertFalse(worker.is_alive())
+        self.assertIsNone(self.api._busy)
+
+    def test_shutdown_without_download_does_nothing(self):
+        self.api._shutdown(timeout=1)
+        self.assertEqual(self.fake.cancels, 0)
+
     def test_failure_emits_error(self):
         self.fetch()
         self.fake.error = RuntimeError("ffmpeg failed")
@@ -193,6 +240,18 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(s.get("folder"), "")
             self.assertTrue(s.get("reduce_motion"))
 
+    def test_concurrent_updates_leave_a_valid_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "settings.json")
+            s = main.Settings(path)
+            threads = [threading.Thread(target=s.update, kwargs={"reduce_motion": i % 2 == 0}) for i in range(20)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            self.assertEqual(main.Settings(path).get("reduce_motion"), s.get("reduce_motion"))
+            self.assertFalse(os.path.exists(path + ".tmp"))
+
     def test_missing_folder_falls_back_to_default(self):
         with tempfile.TemporaryDirectory() as tmp:
             s = main.Settings(os.path.join(tmp, "settings.json"))
@@ -206,6 +265,27 @@ class ThumbnailTests(unittest.TestCase):
             for url in ["http://i.ytimg.com/x.jpg", "https://evil.example/x.jpg", "https://ytimg.com.evil.example/x.jpg", None]:
                 self.assertIsNone(main.fetch_thumbnail_data_url(url))
             get.assert_not_called()
+
+    def test_redirects_are_not_followed(self):
+        response = mock.MagicMock()
+        response.is_redirect = True
+        response.status_code = 302
+        response.headers = {"Content-Type": "image/png"}
+        response.iter_content.return_value = [b"png"]
+        response.__enter__.return_value = response
+        with mock.patch.object(main.requests, "get", return_value=response) as get:
+            self.assertIsNone(main.fetch_thumbnail_data_url("https://i.ytimg.com/vi/x/hq.jpg"))
+            self.assertIs(get.call_args.kwargs["allow_redirects"], False)
+
+    def test_image_is_returned_as_data_url(self):
+        response = mock.MagicMock()
+        response.is_redirect = False
+        response.status_code = 200
+        response.headers = {"Content-Type": "image/jpeg"}
+        response.iter_content.return_value = [b"\xff\xd8"]
+        response.__enter__.return_value = response
+        with mock.patch.object(main.requests, "get", return_value=response):
+            self.assertEqual(main.fetch_thumbnail_data_url("https://i.ytimg.com/vi/x/hq.jpg"), "data:image/jpeg;base64,/9g=")
 
 
 if __name__ == "__main__":
