@@ -1,8 +1,13 @@
 ; Inno Setup Script for Gaan ta Namao
 
+; Override from the command line, e.g. ISCC /DAppVersion=2.0 installer_script.iss
+#ifndef AppVersion
+  #define AppVersion "2.1"
+#endif
+
 [Setup]
 AppName=Gaan ta Namao
-AppVersion=2.1
+AppVersion={#AppVersion}
 DefaultDirName={autopf}\Gaan ta Namao
 DefaultGroupName=Gaan ta Namao
 OutputBaseFilename=Gaan_ta_Namao_Setup
