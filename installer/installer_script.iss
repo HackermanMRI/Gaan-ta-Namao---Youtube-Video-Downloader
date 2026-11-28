@@ -1,20 +1,26 @@
 ; Inno Setup Script for Gaan ta Namao
 
+; Override from the command line, e.g. ISCC /DAppVersion=2.0 installer_script.iss
+#ifndef AppVersion
+  #define AppVersion "3.0"
+#endif
+
 [Setup]
 AppName=Gaan ta Namao
-AppVersion=2.1
+AppVersion={#AppVersion}
 DefaultDirName={autopf}\Gaan ta Namao
 DefaultGroupName=Gaan ta Namao
 OutputBaseFilename=Gaan_ta_Namao_Setup
 Compression=lzma2
 SolidCompression=yes
+OutputDir=Output
 WizardStyle=modern
 UninstallDisplayIcon={app}\Gaan ta Namao.exe
 AppPublisher=DS Mrinmoy
 
 [Files]
-; This tells the installer to grab your EXE from the dist folder
-Source: "dist\Gaan ta Namao.exe"; DestDir: "{app}"; Flags: ignoreversion
+; Paths are relative to this script's folder (installer\), so the EXE comes from ..\dist
+Source: "..\dist\Gaan ta Namao.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 ; Start Menu Shortcut

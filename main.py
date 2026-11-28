@@ -9,11 +9,15 @@ import threading
 import os
 import queue
 
-from downloader import YouTubeDownloader
+from downloader import YouTubeDownloader, DownloadCancelled, validate_youtube_url
 # We no longer need show_message from utils as it's not thread-safe
 
 # Define a constant for the placeholder text to avoid errors
-PLACEHOLDER_TEXT = "Paste URL here... (don't use shortened links)"
+PLACEHOLDER_TEXT = "Paste YouTube URL here..."
+
+# Thumbnail download limits: never hang the worker thread or read an unbounded response.
+THUMBNAIL_TIMEOUT_SECONDS = 10
+THUMBNAIL_MAX_BYTES = 5 * 1024 * 1024
 
 class FormatDialog(tk.Toplevel):
     """A modal dialog to select the download format and quality."""
@@ -80,31 +84,6 @@ class FormatDialog(tk.Toplevel):
         self.wait_window()
         return self.result
 
-    def _center_window(self):
-        self.update_idletasks()
-        width = self.winfo_width()
-        height = self.winfo_height()
-        parent_x = self.master.winfo_x()
-        parent_y = self.master.winfo_y()
-        parent_width = self.master.winfo_width()
-        parent_height = self.master.winfo_height()
-        x = parent_x + (parent_width // 2) - (width // 2)
-        y = parent_y + (parent_height // 2) - (height // 2)
-        self.geometry(f'{width}x{height}+{x}+{y}')
-
-    def ok_pressed(self):
-        file_format = self.format_var.get().split(" ")[0].lower()
-        quality = self.quality_var.get()
-        self.result = (file_format, quality)
-        self.destroy()
-
-    def cancel_pressed(self):
-        self.result = None
-        self.destroy()
-
-    def show(self):
-        self.wait_window()
-        return self.result
 
 class App(ttk.Window):
     """
@@ -147,37 +126,60 @@ class App(ttk.Window):
         self.style.configure('Credit.TLabel', font=('Segoe UI', 7), foreground=BUTTON_TEXT)
 
         self.configure(bg=MAIN_THEME)
-        self.downloader = YouTubeDownloader(self.update_progress)
+        self.downloader = YouTubeDownloader(self.update_progress, self.update_status)
         self._center_window()
         self.create_widgets()
         self._load_app_icon()
         self.after(100, self._process_queue)
 
     def _process_queue(self):
+        # Always reschedule, so one failing message can never stop UI updates for good.
         try:
             while True:
-                message = self.ui_queue.get_nowait()
-                command, value = message
-                if command == "update_status":
-                    self.status_label.config(text=value)
-                elif command == "update_title":
-                    self.title_label.config(text=value)
-                elif command == "update_progress":
-                    self.progress_bar['value'] = value
-                elif command == "set_button_state":
-                    widget_name, state = value
-                    if widget_name == 'fetch': self.fetch_button.config(state=state)
-                    elif widget_name == 'download': self.download_button.config(state=state)
-                elif command == "show_message":
-                    title, msg = value
-                    messagebox.showinfo(title, msg)
-                elif command == "display_thumbnail":
-                    self.thumbnail_image = ImageTk.PhotoImage(value)
-                    self.thumbnail_label.config(image=self.thumbnail_image)
-                elif command == "create_info_frame":
-                    self._create_and_show_info_frame()
-        except queue.Empty:
+                try:
+                    command, value = self.ui_queue.get_nowait()
+                except queue.Empty:
+                    break
+                try:
+                    self._handle_ui_message(command, value)
+                except Exception as e:
+                    print(f"UI update '{command}' failed: {e}")
+        finally:
             self.after(100, self._process_queue)
+
+    def _handle_ui_message(self, command, value):
+        if command == "update_status":
+            if self.info_frame is not None:
+                self.status_label.config(text=value)
+        elif command == "update_title":
+            self.title_label.config(text=value)
+        elif command == "update_progress":
+            if value is None:
+                # Length unknown (ffmpeg step): show a moving bar instead of a stuck one.
+                if str(self.progress_bar['mode']) != 'indeterminate':
+                    self.progress_bar.config(mode='indeterminate')
+                    self.progress_bar.start(15)
+            else:
+                if str(self.progress_bar['mode']) != 'determinate':
+                    self.progress_bar.stop()
+                    self.progress_bar.config(mode='determinate')
+                self.progress_bar['value'] = value
+        elif command == "set_button_state":
+            widget_name, state = value
+            if widget_name == 'fetch': self.fetch_button.config(state=state)
+            elif widget_name == 'download': self.download_button.config(state=state)
+            elif widget_name == 'cancel': self.cancel_button.config(state=state)
+        elif command == "show_message":
+            title, msg = value
+            if title == "Error":
+                messagebox.showerror(title, msg)
+            else:
+                messagebox.showinfo(title, msg)
+        elif command == "display_thumbnail":
+            self.thumbnail_image = ImageTk.PhotoImage(value)
+            self.thumbnail_label.config(image=self.thumbnail_image)
+        elif command == "create_info_frame":
+            self._create_and_show_info_frame()
 
     def _center_window(self):
         self.update_idletasks()
@@ -238,8 +240,14 @@ class App(ttk.Window):
         video_btn.grid(row=0, column=0, sticky="ew", padx=(0,5))
         audio_btn = ttk.Radiobutton(bottom_frame, text="Audio", variable=self.download_type, value="audio", style='Toolbutton')
         audio_btn.grid(row=0, column=1, sticky="ew", padx=(5,0))
-        self.download_button = ttk.Button(bottom_controls_frame, text="Download", state="disabled", command=self.start_download, style='Success.TButton')
-        self.download_button.pack(fill=X, ipady=5, pady=(5, 10))
+        action_frame = ttk.Frame(bottom_controls_frame)
+        action_frame.pack(fill=X, pady=(5, 10))
+        action_frame.columnconfigure(0, weight=4)
+        action_frame.columnconfigure(1, weight=1)
+        self.download_button = ttk.Button(action_frame, text="Download", state="disabled", command=self.start_download, style='Success.TButton')
+        self.download_button.grid(row=0, column=0, sticky="ew", ipady=5, padx=(0, 5))
+        self.cancel_button = ttk.Button(action_frame, text="Cancel", state="disabled", command=self.cancel_download)
+        self.cancel_button.grid(row=0, column=1, sticky="ew", ipady=5, padx=(5, 0))
         self.progress_bar = ttk.Progressbar(bottom_controls_frame, mode="determinate", style='Striped.Horizontal.TProgressbar')
         self.progress_bar.pack(fill=X, pady=5, ipady=2)
         footer_frame = ttk.Frame(self)
@@ -266,9 +274,14 @@ class App(ttk.Window):
         self.status_label.grid(row=2, column=0, sticky="ew", pady=5)
 
     def fetch_video_info(self):
-        url = self.url_entry.get()
+        url = self.url_entry.get().strip()
         if not url or url == PLACEHOLDER_TEXT:
             self.ui_queue.put(("show_message", ("Error", "Please enter a valid YouTube URL.")))
+            return
+        try:
+            url = validate_youtube_url(url)
+        except ValueError as e:
+            self.ui_queue.put(("show_message", ("Error", str(e))))
             return
         if self.info_frame:
             self.ui_queue.put(("update_status", "Fetching video information..."))
@@ -295,9 +308,13 @@ class App(ttk.Window):
 
     def display_thumbnail(self, url):
         try:
-            response = requests.get(url, stream=True)
-            response.raise_for_status()
-            img_data = response.content
+            with requests.get(url, stream=True, timeout=THUMBNAIL_TIMEOUT_SECONDS) as response:
+                response.raise_for_status()
+                img_data = bytearray()
+                for chunk in response.iter_content(chunk_size=64 * 1024):
+                    img_data.extend(chunk)
+                    if len(img_data) > THUMBNAIL_MAX_BYTES:
+                        raise ValueError("thumbnail is too large")
             img = Image.open(BytesIO(img_data))
             img.thumbnail((240, 135))
             self.ui_queue.put(("display_thumbnail", img))
@@ -330,32 +347,44 @@ class App(ttk.Window):
 
         self.ui_queue.put(("set_button_state", ('download', 'disabled')))
         self.ui_queue.put(("set_button_state", ('fetch', 'disabled')))
+        self.ui_queue.put(("set_button_state", ('cancel', 'normal')))
         self.ui_queue.put(("update_progress", 0))
         self.ui_queue.put(("update_status", "Starting download..."))
         threading.Thread(target=self._download_thread, args=(download_type, save_path, file_format, quality), daemon=True).start()
 
+    def cancel_download(self):
+        self.cancel_button.config(state="disabled")
+        self.ui_queue.put(("update_status", "Cancelling..."))
+        self.downloader.cancel()
+
     def _download_thread(self, download_type, save_path, file_format, quality):
         try:
             if download_type == "video":
-                self.downloader.download_video(save_path, video_format=file_format, resolution=quality)
+                output_file = self.downloader.download_video(save_path, video_format=file_format, resolution=quality)
             else:
-                self.downloader.download_audio(save_path, audio_format=file_format, bitrate=quality)
+                output_file = self.downloader.download_audio(save_path, audio_format=file_format, bitrate=quality)
             self.ui_queue.put(("update_status", "Download completed successfully! 🎉"))
-            self.ui_queue.put(("show_message", ("Success", f"{download_type.capitalize()} downloaded successfully!")))
+            self.ui_queue.put(("show_message", ("Success", f"{download_type.capitalize()} saved as:\n{output_file}")))
+        except DownloadCancelled:
+            self.ui_queue.put(("update_status", "Download cancelled."))
         except Exception as e:
             self.ui_queue.put(("update_status", "Download failed."))
             self.ui_queue.put(("show_message", ("Error", f"An error occurred: {e}")))
         finally:
             self.ui_queue.put(("update_progress", 0))
+            self.ui_queue.put(("set_button_state", ('cancel', 'disabled')))
             self.ui_queue.put(("set_button_state", ('download', 'normal')))
             self.ui_queue.put(("set_button_state", ('fetch', 'normal')))
 
-    def update_progress(self, stream, chunk, bytes_remaining):
-        total_size = stream.filesize
-        bytes_downloaded = total_size - bytes_remaining
-        percentage = (bytes_downloaded / total_size) * 100
+    def update_progress(self, percentage):
+        """Called from the worker thread. None means 'busy, length unknown' (ffmpeg step)."""
         self.ui_queue.put(("update_progress", percentage))
-        self.ui_queue.put(("update_status", f"Downloading... {int(percentage)}%"))
+        if percentage is not None:
+            self.ui_queue.put(("update_status", f"Downloading... {int(percentage)}%"))
+
+    def update_status(self, text):
+        """Called from the worker thread."""
+        self.ui_queue.put(("update_status", text))
 
 if __name__ == "__main__":
     app = App()

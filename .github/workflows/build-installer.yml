@@ -1,0 +1,76 @@
+# Builds the Windows installer and commits it to releases/.
+# Runs when this file or the installer script changes on a pushed branch, or manually.
+name: Build Windows installer
+
+on:
+  push:
+    paths:
+      - .github/workflows/build-installer.yml
+      - installer/**
+  workflow_dispatch:
+
+env:
+  APP_VERSION: "3.0"
+  # ffmpeg 8.0 "essentials" release build by gyan.dev, from its official GitHub mirror
+  # (gyan.dev itself only keeps the latest build). The SHA-256 is of ffmpeg.exe inside
+  # the zip and matches the copy previously bundled by hand, so a changed or tampered
+  # download fails the build instead of shipping.
+  FFMPEG_URL: https://github.com/GyanD/codexffmpeg/releases/download/8.0/ffmpeg-8.0-essentials_build.zip
+  FFMPEG_SHA256: 1fcb0cb525085cc5be3ad4be16799d60786b65cc36951622a018d00f78c0fb5d
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller==6.11.1
+
+      - name: Download and verify ffmpeg
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri $env:FFMPEG_URL -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg_zip
+          $exe = Get-ChildItem ffmpeg_zip -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:FFMPEG_SHA256) { throw "ffmpeg.exe hash mismatch: $hash" }
+          Copy-Item $exe.FullName ffmpeg.exe
+
+      - name: Build EXE with PyInstaller
+        run: pyinstaller --name "Gaan ta Namao" --windowed --onefile --add-data "logo.png;." --add-binary "ffmpeg.exe;." --icon="logo.ico" main.py
+
+      - name: Build installer with Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc "/DAppVersion=$env:APP_VERSION" "/FGaan_ta_Namao_Setup_v$env:APP_VERSION" installer\installer_script.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+          New-Item -ItemType Directory -Force releases | Out-Null
+          Copy-Item "installer\Output\Gaan_ta_Namao_Setup_v$env:APP_VERSION.exe" releases\
+          Get-FileHash "releases\Gaan_ta_Namao_Setup_v$env:APP_VERSION.exe" -Algorithm SHA256 | Format-List
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Gaan_ta_Namao_Setup_v${{ env.APP_VERSION }}
+          path: releases/Gaan_ta_Namao_Setup_v${{ env.APP_VERSION }}.exe
+
+      - name: Commit installer to releases/
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f "releases/Gaan_ta_Namao_Setup_v${APP_VERSION}.exe"
+          git commit -m "Add Gaan ta Namao installer v${APP_VERSION}"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
