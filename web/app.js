@@ -479,12 +479,16 @@
     state.info = res;
     setPhase('ready');
     fillVideo(res, true);
+    // A new video starts with the Download button, not the previous file's "Saved" panel.
+    setMode('idle');
+    progressSpring.set(0);
     showDock();
   }
 
   function showSkeleton(firstTime) {
     ui.video.hidden = false;
     ui.video.classList.add('skeleton');
+    ui.title.removeAttribute('aria-label'); // left over from revealWords
     ui.title.textContent = 'Loading video details';
     ui.author.textContent = 'Channel';
     ui.status.textContent = 'Reading the video…';
@@ -505,6 +509,9 @@
 
   function fillVideo(info, animateIn) {
     ui.video.classList.remove('skeleton');
+    // revealWords may add an aria-label below; a stale one would make screen readers
+    // announce the previous title.
+    ui.title.removeAttribute('aria-label');
     ui.title.textContent = info.title;
     ui.author.textContent = info.author || 'YouTube';
     ui.duration.textContent = formatDuration(info.length_seconds);
@@ -597,17 +604,25 @@
   async function startDownload() {
     if (state.busy || !state.info) return;
     const kind = state.kind;
-    const res = await call('start_download', kind, state.format[kind], state.quality[kind]);
-    if (!res.ok) {
-      toast(res.error || 'Could not start the download.', 'error');
-      shake(ui.dock);
-      return;
-    }
+    // Enter progress mode before asking Python: its worker starts at once and may send
+    // 'error' or 'done' before this call resolves, and those events must win. Setting
+    // busy first also stops a double click from starting a second request.
     ui.progress.classList.remove('indeterminate');
     progressSpring.set(0);
     ui.progressLabel.textContent = 'Starting…';
     ui.progress.setAttribute('aria-valuenow', '0');
     setMode('progress');
+    // Cancel stays off until Python has the download; a cancel sent earlier would be
+    // reset by start_download and lost.
+    ui.cancel.disabled = true;
+    const res = await call('start_download', kind, state.format[kind], state.quality[kind]);
+    if (!res.ok) {
+      if (ui.action.dataset.mode === 'progress') setMode('idle');
+      toast(res.error || 'Could not start the download.', 'error');
+      shake(ui.dock);
+      return;
+    }
+    if (ui.action.dataset.mode === 'progress') ui.cancel.disabled = false;
     Glass.pulse(ui.dock, 1.8);
     animate(ui.progress, [
       { transform: 'scaleX(0.6)', opacity: 0 },

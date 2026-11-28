@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
 
 env:
-  APP_VERSION: "3.1"
+  APP_VERSION: "3.2"
   # ffmpeg 8.0 "essentials" release build by gyan.dev, from its official GitHub mirror
   # (gyan.dev itself only keeps the latest build). The SHA-256 is of ffmpeg.exe inside
   # the zip and matches the copy previously bundled by hand, so a changed or tampered

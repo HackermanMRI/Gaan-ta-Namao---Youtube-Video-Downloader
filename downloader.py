@@ -17,6 +17,13 @@ ALLOWED_HOSTS = {'youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtu
 # Windows refuses these as file names, with or without an extension.
 WINDOWS_RESERVED_NAMES = {'CON', 'PRN', 'AUX', 'NUL'} | {f'COM{i}' for i in range(1, 10)} | {f'LPT{i}' for i in range(1, 10)}
 MAX_TITLE_LENGTH = 150
+# Longest full path a saved file may get. Windows' MAX_PATH is 260 including the
+# terminating null; a little headroom keeps clear of off-by-one surprises.
+MAX_FULL_PATH_LENGTH = 250
+# Room kept for the " (n)" that _get_unique_filename may add.
+DUPLICATE_SUFFIX_RESERVE = ' (9999)'
+# A title is never cut shorter than this, even in a very deep folder.
+MIN_TITLE_LENGTH = 8
 
 # CREATE_NO_WINDOW only exists on Windows; 0 keeps the code runnable elsewhere during development.
 _CREATE_NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
@@ -60,12 +67,28 @@ def sanitize_filename(name):
     """Turns a video title into a safe Windows file name (without extension)."""
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '', name or '')
     name = re.sub(r'\s+', ' ', name).strip()
-    name = name[:MAX_TITLE_LENGTH].rstrip(' .')
+    return _finish_name(name, MAX_TITLE_LENGTH)
+
+
+def _finish_name(name, max_length):
+    """Cuts a cleaned name to max_length and keeps it valid on Windows."""
+    name = name[:max_length].rstrip(' .')
     if not name:
         name = 'video'
     if name.split('.')[0].upper() in WINDOWS_RESERVED_NAMES:
         name = f'_{name}'
     return name
+
+
+def fit_title_to_path(title, folder, extension):
+    """
+    Shortens a sanitized title so folder\\title (n).extension stays under the Windows
+    MAX_PATH limit (260 characters including the terminator). Without this, a long
+    title in a deep folder fails at the very end, after the download and conversion.
+    """
+    reserve = len(os.path.abspath(folder)) + 1 + len(extension) + 1 + len(DUPLICATE_SUFFIX_RESERVE)
+    budget = max(MIN_TITLE_LENGTH, MAX_FULL_PATH_LENGTH - reserve)
+    return _finish_name(title, budget) if len(title) > budget else title
 
 
 def _parse_kbps(bitrate):
@@ -113,6 +136,13 @@ class YouTubeDownloader:
         if self._cancel_event.is_set():
             raise DownloadCancelled("Download cancelled.")
 
+    def reset_cancel(self):
+        """
+        Clears an earlier cancel. Call it before handing a download to a worker thread,
+        not inside the worker: a cancel() sent in between would otherwise be lost.
+        """
+        self._cancel_event.clear()
+
     def cancel(self):
         """Stops the current download or ffmpeg run. Safe to call from the UI thread."""
         self._cancel_event.set()
@@ -124,14 +154,16 @@ class YouTubeDownloader:
 
     def get_video_info(self, url):
         url = validate_youtube_url(url)
-        self.yt = YouTube(url, on_progress_callback=self._on_progress)
+        # Work on a local object and only replace self.yt once everything succeeded, so a
+        # link that fails to load leaves the previously checked video downloadable.
+        yt = YouTube(url, on_progress_callback=self._on_progress)
 
         # --- Get Available Video Resolutions ---
-        video_streams = self.yt.streams.filter(file_extension='mp4').order_by('resolution').desc()
+        video_streams = yt.streams.filter(file_extension='mp4').order_by('resolution').desc()
         resolutions = sorted(list(set([s.resolution for s in video_streams if s.resolution])), key=lambda x: int(x.replace('p', '')), reverse=True)
 
         # --- Get Available Audio Bitrates ---
-        audio_streams = self.yt.streams.filter(only_audio=True, file_extension='mp4').order_by('abr').desc()
+        audio_streams = yt.streams.filter(only_audio=True, file_extension='mp4').order_by('abr').desc()
         bitrates = sorted(list(set([s.abr for s in audio_streams if s.abr])), key=lambda x: int(x.replace('kbps', '')), reverse=True)
 
         if not resolutions and not bitrates:
@@ -139,22 +171,24 @@ class YouTubeDownloader:
 
         # Author and length are extras for the UI; a failure here must not block the download.
         try:
-            author = self.yt.author or ''
+            author = yt.author or ''
         except Exception:
             author = ''
         try:
-            length = int(self.yt.length or 0)
+            length = int(yt.length or 0)
         except Exception:
             length = 0
 
-        return {
-            'title': self.yt.title,
+        info = {
+            'title': yt.title,
             'author': author,
             'length_seconds': length,
-            'thumbnail_url': self.yt.thumbnail_url,
+            'thumbnail_url': yt.thumbnail_url,
             'video_resolutions': resolutions,
             'audio_bitrates': bitrates
         }
+        self.yt = yt
+        return info
 
     # --- Stream selection ---
 
@@ -193,7 +227,9 @@ class YouTubeDownloader:
         if video_format not in VIDEO_FORMATS:
             raise ValueError(f"Unsupported video format: {video_format}")
         self._require_info()
-        self._cancel_event.clear()
+        # The caller resets cancellation (reset_cancel) before starting this; a cancel
+        # that already arrived is honoured here instead of being cleared.
+        self._check_cancelled()
 
         video_stream, is_progressive = self._pick_video_stream(resolution)
         title = sanitize_filename(self.yt.title)
@@ -234,7 +270,7 @@ class YouTubeDownloader:
         if audio_format not in AUDIO_FORMATS:
             raise ValueError(f"Unsupported audio format: {audio_format}")
         self._require_info()
-        self._cancel_event.clear()
+        self._check_cancelled()  # see download_video
 
         audio_stream = self._pick_audio_stream(bitrate)
         title = sanitize_filename(self.yt.title)
@@ -324,6 +360,7 @@ class YouTubeDownloader:
             counter += 1
 
     def _move_to_destination(self, source_file, save_path, title, extension):
+        title = fit_title_to_path(title, save_path, extension)
         final_path = self._get_unique_filename(os.path.join(save_path, f"{title}.{extension}"))
         os.replace(source_file, final_path)
         return final_path
