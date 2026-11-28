@@ -11,10 +11,11 @@ on:
 
 env:
   APP_VERSION: "2.0"
-  # ffmpeg 8.0 "essentials" release build from gyan.dev. The SHA-256 is of ffmpeg.exe
-  # inside the zip and matches the copy previously bundled by hand, so a changed
-  # or tampered download fails the build instead of shipping.
-  FFMPEG_URL: https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-8.0-essentials_build.zip
+  # ffmpeg 8.0 "essentials" release build by gyan.dev, from its official GitHub mirror
+  # (gyan.dev itself only keeps the latest build). The SHA-256 is of ffmpeg.exe inside
+  # the zip and matches the copy previously bundled by hand, so a changed or tampered
+  # download fails the build instead of shipping.
+  FFMPEG_URL: https://github.com/GyanD/codexffmpeg/releases/download/8.0/ffmpeg-8.0-essentials_build.zip
   FFMPEG_SHA256: 1fcb0cb525085cc5be3ad4be16799d60786b65cc36951622a018d00f78c0fb5d
 
 permissions:
