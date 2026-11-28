@@ -83,7 +83,7 @@ It reads the EXE from ..\dist (the dist folder PyInstaller created in the projec
 
 [Setup]
 AppName=Gaan ta Namao
-AppVersion=2.1
+AppVersion=3.0
 DefaultDirName={autopf}\Gaan ta Namao
 DefaultGroupName=Gaan ta Namao
 OutputBaseFilename=Gaan_ta_Namao_Setup
