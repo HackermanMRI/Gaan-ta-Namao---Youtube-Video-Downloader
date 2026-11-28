@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!--
+    The page only ever loads its own files. Thumbnails arrive from Python as data: URLs.
+    'unsafe-eval' is required by pywebview's evaluate_js bridge, which runs eval() in the page.
+  -->
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Gaan ta Namao</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body data-state="empty">
+  <!-- SVG filter definitions for the glass edge refraction; app.js adds one filter per glass surface. -->
+  <svg class="svg-defs" aria-hidden="true" focusable="false"><defs id="glass-filters"></defs></svg>
+
+  <!-- Content layer: ambient backdrop. Never interactive. -->
+  <div class="backdrop" aria-hidden="true">
+    <div class="ambient"><img id="ambient-img" alt=""></div>
+    <div class="aurora" id="aurora">
+      <span class="blob b1"></span><span class="blob b2"></span>
+      <span class="blob b3"></span><span class="blob b4"></span>
+    </div>
+    <canvas id="fx"></canvas>
+    <div class="grain"></div>
+    <div class="vignette"></div>
+  </div>
+
+  <header class="topbar">
+    <div class="brand" data-enter>
+      <img class="brand-logo" src="logo.png" alt="" width="34" height="34">
+      <span class="brand-name">Gaan ta Namao</span>
+    </div>
+    <button class="glass glass-icon" id="settings-btn" type="button"
+            aria-label="Settings" aria-haspopup="dialog" aria-expanded="false" aria-controls="settings" data-enter>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
+    </button>
+  </header>
+
+  <main class="stage">
+    <section class="hero" id="hero">
+      <p class="eyebrow" data-enter>YouTube video &amp; audio downloader</p>
+      <h1 data-enter>Paste a link.<br><span class="grad-text">Keep the moment.</span></h1>
+      <p class="lede" data-enter>Save any video, or only its sound, in the format and quality you choose.</p>
+    </section>
+
+    <form class="glass search" id="search" novalidate autocomplete="off" data-glass="lens">
+      <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1.2 1.2"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1.2-1.2"/></svg>
+      <label class="sr-only" for="url">YouTube link</label>
+      <input id="url" type="url" inputmode="url" spellcheck="false"
+             placeholder="https://www.youtube.com/watch?v=…" aria-describedby="url-hint">
+      <button class="btn btn-primary" id="check-btn" type="submit">
+        <span class="btn-label">Check</span>
+        <span class="spinner" aria-hidden="true"></span>
+      </button>
+      <span class="search-sheen" aria-hidden="true"></span>
+    </form>
+    <p class="hint" id="url-hint" data-enter>Tip: paste a link and it is checked automatically. <kbd>Ctrl</kbd> <kbd>L</kbd> jumps here.</p>
+
+    <article class="video" id="video" aria-live="polite" hidden>
+      <div class="thumb">
+        <img id="thumb" alt="">
+        <span class="duration" id="duration"></span>
+      </div>
+      <div class="meta">
+        <p class="eyebrow" id="author"></p>
+        <h2 id="title"></h2>
+        <p class="status" id="status" role="status"></p>
+      </div>
+    </article>
+  </main>
+
+  <!-- Control layer: the floating dock. Its children are fills, never a second glass layer. -->
+  <section class="glass dock" id="dock" aria-label="Download options" data-glass="lens" hidden>
+    <div class="dock-grid">
+      <div class="field">
+        <span class="field-label" id="kind-label">Save as</span>
+        <div class="segmented" id="kind" role="radiogroup" aria-labelledby="kind-label">
+          <span class="seg-thumb" aria-hidden="true"></span>
+          <button type="button" role="radio" data-value="video" aria-checked="true" tabindex="0">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="3"/><path d="m16 10 5-3v10l-5-3"/></svg>Video
+          </button>
+          <button type="button" role="radio" data-value="audio" aria-checked="false" tabindex="-1">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg>Audio
+          </button>
+        </div>
+      </div>
+
+      <div class="field">
+        <span class="field-label" id="format-label">Format</span>
+        <div class="chips" id="formats" role="radiogroup" aria-labelledby="format-label" aria-describedby="format-hint"></div>
+        <span class="field-hint" id="format-hint"></span>
+      </div>
+
+      <div class="field field-wide">
+        <span class="field-label" id="quality-label">Quality</span>
+        <div class="chips chips-scroll" id="qualities" role="radiogroup" aria-labelledby="quality-label"></div>
+      </div>
+
+      <div class="field field-wide action-row">
+        <button class="folder" id="folder-btn" type="button" aria-label="Change download folder">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5z"/></svg>
+          <span class="folder-text"><span class="folder-caption">Save to</span><span class="folder-name" id="folder-name">Downloads</span></span>
+        </button>
+
+        <div class="action" id="action" data-mode="idle">
+          <button class="btn btn-primary btn-xl" id="download-btn" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>
+            <span>Download</span>
+          </button>
+
+          <div class="progress" id="progress" role="progressbar" aria-label="Download progress"
+               aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <div class="liquid" id="liquid">
+              <svg class="wave" viewBox="0 0 20 80" preserveAspectRatio="none" aria-hidden="true">
+                <path d="M0 0 H8 Q16 10 8 20 T8 40 T8 60 T8 80 T8 100 T8 120 H0 Z"/>
+              </svg>
+            </div>
+            <div class="progress-text">
+              <span class="progress-label" id="progress-label">Starting…</span>
+              <span class="progress-value" id="progress-value">0%</span>
+            </div>
+          </div>
+
+          <div class="done" id="done">
+            <svg class="check" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m7.5 12.5 3 3 6-6.5"/></svg>
+            <span class="done-text"><span class="done-title">Saved</span><span class="done-file" id="done-file"></span></span>
+            <button class="btn btn-quiet" id="reveal-btn" type="button">Show in folder</button>
+            <button class="btn btn-quiet" id="again-btn" type="button">Done</button>
+          </div>
+
+          <button class="btn btn-quiet cancel" id="cancel-btn" type="button">Cancel</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="glass settings" id="settings" role="dialog" aria-modal="false" aria-labelledby="settings-title" hidden>
+    <h3 id="settings-title">Settings</h3>
+    <label class="toggle">
+      <span><strong>Reduce motion</strong><small>Turns off drifting light, springs and particles.</small></span>
+      <input type="checkbox" id="pref-motion" role="switch"><span class="switch" aria-hidden="true"></span>
+    </label>
+    <label class="toggle">
+      <span><strong>Reduce transparency</strong><small>Solid surfaces instead of glass, for easier reading.</small></span>
+      <input type="checkbox" id="pref-transparency" role="switch"><span class="switch" aria-hidden="true"></span>
+    </label>
+    <p class="about">Version <span id="version"></span> · Developed by Mrinmoy<br>Feedback: mrinmoylax01@gmail.com</p>
+  </div>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+
+  <script src="spring.js"></script>
+  <script src="glass.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

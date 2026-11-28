@@ -1,5 +1,6 @@
-# Builds the Windows installer and commits it to releases/.
-# Runs when this file or the installer script changes on a pushed branch, or manually.
+# Builds the Windows installer.
+# Every push that touches the app or its packaging builds it and uploads it as a workflow
+# artifact (a test build). Only pushes to main, or a manual run, commit it to releases/.
 name: Build Windows installer
 
 on:
@@ -7,10 +8,14 @@ on:
     paths:
       - .github/workflows/build-installer.yml
       - installer/**
+      - main.py
+      - downloader.py
+      - requirements.txt
+      - web/**
   workflow_dispatch:
 
 env:
-  APP_VERSION: "3.0"
+  APP_VERSION: "3.1"
   # ffmpeg 8.0 "essentials" release build by gyan.dev, from its official GitHub mirror
   # (gyan.dev itself only keeps the latest build). The SHA-256 is of ffmpeg.exe inside
   # the zip and matches the copy previously bundled by hand, so a changed or tampered
@@ -36,6 +41,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller==6.11.1
 
+      - name: Run tests
+        run: python -m unittest discover tests -v
+
       - name: Download and verify ffmpeg
         shell: pwsh
         run: |
@@ -47,7 +55,9 @@ jobs:
           Copy-Item $exe.FullName ffmpeg.exe
 
       - name: Build EXE with PyInstaller
-        run: pyinstaller --name "Gaan ta Namao" --windowed --onefile --add-data "logo.png;." --add-binary "ffmpeg.exe;." --icon="logo.ico" main.py
+        # web/ is the UI (HTML/CSS/JS). pywebview's own DLLs and scripts are collected by the
+        # webview hook that ships with PyInstaller (pyinstaller-hooks-contrib).
+        run: pyinstaller --name "Gaan ta Namao" --windowed --onefile --add-data "web;web" --add-binary "ffmpeg.exe;." --icon="logo.ico" main.py
 
       - name: Build installer with Inno Setup
         shell: pwsh
@@ -66,7 +76,7 @@ jobs:
           path: releases/Gaan_ta_Namao_Setup_v${{ env.APP_VERSION }}.exe
 
       - name: Commit installer to releases/
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
         shell: bash
         run: |
           git config user.name "github-actions[bot]"

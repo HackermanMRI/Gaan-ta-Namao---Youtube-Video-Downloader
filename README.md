@@ -10,9 +10,11 @@ Download YouTube Videos: Save videos in MP4 format.
 
 Convert to MP3: Extract and convert the audio from any video into an MP3 file.
 
-Sleek User Interface: A beautiful, custom-built light theme that is easy on the eyes.
+Liquid Glass Interface: Floating glass controls with edge refraction over a living aurora backdrop that takes its colours from the video's thumbnail. Follows the Windows light/dark theme.
 
-Dynamic UI: The interface remains clean and compact until a video link is checked, at which point it expands to show the video details.
+Fluid Motion: Spring-physics animations, a liquid progress bar, and a celebration burst when a file is saved. "Reduce motion" and "Reduce transparency" switches are in Settings, and the Windows reduce-motion setting is respected.
+
+Dynamic UI: The interface stays clean and compact until a video link is checked, then the search bar glides up and the video details and download options appear. Pasting a YouTube link checks it automatically.
 
 Simple to Use: Just paste a link, choose a format, and download.
 
@@ -33,7 +35,9 @@ If you want to run the application from the source code, follow these steps:
 
 1. Prerequisites:
 
-You must have Python 3.8 or newer installed.
+You must have Python 3.10 or newer installed.
+
+The window uses the Microsoft Edge WebView2 Runtime. It is part of Windows 11 and most up-to-date Windows 10 PCs; if it is missing, the app says so and links to the download.
 
 You must have FFmpeg installed and accessible in your system's PATH. This is crucial for audio conversion.
 
@@ -52,16 +56,17 @@ The required libraries are listed in requirements.txt.
 
 pip install -r requirements.txt
 
-(Note: You will need to create a requirements.txt file containing the following lines:)
-
-ttkbootstrap
-Pillow
-requests
-pytubefix
+This installs pywebview (the window), requests and pytubefix.
 
 5. Run the Application:
 
 python main.py
+
+The UI lives in web/ (index.html, styles.css, app.js, glass.js, spring.js). Set GTN_DEBUG=1 before starting to open the WebView developer tools.
+
+Run the tests with:
+
+python -m unittest discover tests
 
 Building from Source
 If you want to package the application into an executable (.exe) and create an installer, you will need two additional tools.
@@ -75,4 +80,4 @@ Download and Install Inno Setup: https://jrsoftware.org/isinfo.php
 Build the Executable:
 Run the following command from the project root to create a single .exe file in the dist folder.
 
-pyinstaller --name "Gaan ta Namao" --windowed --onefile --add-data "logo.png;." --add-binary "ffmpeg.exe;." --icon="logo.ico" main.py
+pyinstaller --name "Gaan ta Namao" --windowed --onefile --add-data "web;web" --add-binary "ffmpeg.exe;." --icon="logo.ico" main.py
