@@ -19,6 +19,8 @@ downloader.py
 
 utils.py
 
+web\ (the app's interface: index.html, styles.css, app.js, glass.js, spring.js, logo.png)
+
 logo.png (Your application's logo)
 
 ffmpeg.exe (The audio/video converter program)
@@ -49,7 +51,7 @@ Save logo.ico in the same Gaan ta Namao folder.
 Step 4: Run the PyInstaller Command
 This is the most important step. In your activated terminal, run the following command. It's a single long command, so copy it carefully.
 
-pyinstaller --name "Gaan ta Namao" --windowed --onefile --add-data "logo.png;." --add-binary "ffmpeg.exe;." --icon="logo.ico" main.py
+pyinstaller --name "Gaan ta Namao" --windowed --onefile --add-data "web;web" --add-binary "ffmpeg.exe;." --icon="logo.ico" main.py
 
 What this command does:
 
@@ -59,7 +61,7 @@ What this command does:
 
 --onefile: Bundles everything into a single .exe file.
 
---add-data "logo.png;.": Includes your logo.png file in the package.
+--add-data "web;web": Includes the web\ folder (the app's HTML/CSS/JS interface) in the package.
 
 --add-binary "ffmpeg.exe;.": Crucially, this includes the ffmpeg.exe program inside your app package so it can convert files.
 

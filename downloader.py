@@ -137,8 +137,20 @@ class YouTubeDownloader:
         if not resolutions and not bitrates:
             raise ConnectionError("No downloadable streams found for this video.")
 
+        # Author and length are extras for the UI; a failure here must not block the download.
+        try:
+            author = self.yt.author or ''
+        except Exception:
+            author = ''
+        try:
+            length = int(self.yt.length or 0)
+        except Exception:
+            length = 0
+
         return {
             'title': self.yt.title,
+            'author': author,
+            'length_seconds': length,
             'thumbnail_url': self.yt.thumbnail_url,
             'video_resolutions': resolutions,
             'audio_bitrates': bitrates
